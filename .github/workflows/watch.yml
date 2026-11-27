@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "17 7 * * *"   # ogni giorno alle 7:17 UTC (8:17 / 9:17 in Spagna)
   workflow_dispatch:
+    inputs:
+      match:
+        description: "Solo per test: cerca un'altra città invece di Barcellona"
+        required: false
 
 permissions:
   issues: write
@@ -16,6 +20,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Cerca eventi a Barcellona
         id: check
+        env:
+          CHECK_MATCH: ${{ inputs.match }}
         run: echo "found=$(python3 check.py)" >> "$GITHUB_OUTPUT"
       - name: Apri una issue per ogni evento nuovo
         env:

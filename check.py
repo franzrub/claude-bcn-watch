@@ -5,6 +5,7 @@ Esce con errore se la pagina cambia struttura: così GitHub manda
 la mail di "workflow fallito" invece di tacere per sempre.
 """
 import json
+import os
 import re
 import sys
 import urllib.request
@@ -12,7 +13,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 URL = "https://luma.com/claudecommunity"
-MATCH = re.compile(r"barcel", re.I)  # Barcelona, Barcellona, Barceloneta...
+# Barcelona, Barcellona, Barceloneta... CHECK_MATCH serve solo per i test a mano.
+MATCH = re.compile(os.environ.get("CHECK_MATCH") or r"barcel", re.I)
 
 
 def fetch(url):
