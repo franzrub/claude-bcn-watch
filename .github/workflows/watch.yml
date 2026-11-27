@@ -1,0 +1,36 @@
+name: Claude Community Barcelona
+
+on:
+  schedule:
+    - cron: "17 7 * * *"   # ogni giorno alle 7:17 UTC (8:17 / 9:17 in Spagna)
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cerca eventi a Barcellona
+        id: check
+        run: echo "found=$(python3 check.py)" >> "$GITHUB_OUTPUT"
+      - name: Apri una issue per ogni evento nuovo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOUND: ${{ steps.check.outputs.found }}
+        run: |
+          echo "$FOUND" | python3 -c 'import json,sys; [print(json.dumps(e)) for e in json.load(sys.stdin)]' |
+          while read -r ev; do
+            url=$(echo "$ev" | jq -r .url)
+            if gh issue list --state all --search "\"$url\" in:body" --json number --jq 'length' | grep -qv '^0$'; then
+              echo "Già segnalato: $url"; continue
+            fi
+            name=$(echo "$ev" | jq -r .name)
+            when=$(echo "$ev" | jq -r .when)
+            where=$(echo "$ev" | jq -r .where)
+            body=$(printf 'Nuovo evento della Claude Community a Barcellona.\n\n- **Quando:** %s (ora di Barcellona)\n- **Dove:** %s\n- **Iscriviti:** %s\n\nChiudi questa issue quando ti sei iscritto.' "$when" "$where" "$url")
+            gh issue create --title "Claude Community Barcellona: $name" --body "$body" --assignee "${{ github.repository_owner }}"
+          done
