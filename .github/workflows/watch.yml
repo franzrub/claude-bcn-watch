@@ -1,4 +1,4 @@
-name: Claude Community Barcelona
+name: Eventi AI Barcellona
 
 on:
   schedule:
@@ -37,6 +37,8 @@ jobs:
             name=$(echo "$ev" | jq -r .name)
             when=$(echo "$ev" | jq -r .when)
             where=$(echo "$ev" | jq -r .where)
-            body=$(printf 'Nuovo evento della Claude Community a Barcellona.\n\n- **Quando:** %s (ora di Barcellona)\n- **Dove:** %s\n- **Iscriviti:** %s\n\nChiudi questa issue quando ti sei iscritto.' "$when" "$where" "$url")
-            gh issue create --title "Claude Community Barcellona: $name" --body "$body" --assignee "${{ github.repository_owner }}"
+            source=$(echo "$ev" | jq -r .source)
+            org=$(echo "$ev" | jq -r .organizer)
+            body=$(printf 'Nuovo evento a Barcellona (trovato su: %s).\n\n- **Quando:** %s (ora di Barcellona)\n- **Dove:** %s\n- **Organizza:** %s\n- **Iscriviti:** %s\n\nChiudi questa issue quando hai deciso.' "$source" "$when" "$where" "$org" "$url")
+            gh issue create --title "[$source] $name — $when" --body "$body" --assignee "${{ github.repository_owner }}"
           done
