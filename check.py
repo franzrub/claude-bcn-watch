@@ -91,7 +91,8 @@ def main():
             geo = ev.get("geo_address_info") or {}
             found.append({
                 "source": src["label"],
-                "organizer": (entry.get("calendar") or {}).get("name") or "",
+                # Luma chiama "Personal" gli eventi senza calendario: non dice niente.
+                "organizer": ((entry.get("calendar") or {}).get("name") or "").replace("Personal", "") or "vedi pagina evento",
                 "name": ev["name"],
                 "when": datetime.fromisoformat(ev["start_at"].replace("Z", "+00:00"))
                 .astimezone(ZoneInfo("Europe/Madrid")).strftime("%d/%m/%Y %H:%M"),
