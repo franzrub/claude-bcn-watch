@@ -32,6 +32,9 @@ TOPIC = re.compile(
     r"product manag|\bux\b|cyber|robotic|blockchain|web3)"
 )
 
+# Eventi riservati a cui FR non può partecipare.
+EXCLUDE = re.compile(r"(?i:women|woman|ladies|\bfemale|mujeres|donne|dones|\bgirls?\b|\bwit\b|she ?codes)")
+
 # kind: "luma" (pagina Luma: calendario o città), "ics" (feed calendario) o "meetup" (gruppo Meetup).
 # filter: "all" (fonte già tutta tech a Barcellona), "city" (calendario
 # mondiale: solo Barcellona), "topic" (fonte mista: solo AI/tech).
@@ -188,7 +191,7 @@ def main():
         for ev in upcoming:
             key = series_key(ev["name"])
             # Solo la prossima data di ogni serie, anche se la stessa serie è su due fonti.
-            if key in keys or not wanted(src, ev, override):
+            if key in keys or not wanted(src, ev, override) or (not override and EXCLUDE.search(ev["name"])):
                 continue
             keys.add(key)
             kept += 1
@@ -198,6 +201,7 @@ def main():
                 "organizer": ev["organizer"] or "vedi pagina evento",
                 "name": ev["name"],
                 "when": ev["start"].astimezone(MADRID).strftime("%d/%m/%Y %H:%M"),
+                "sort": ev["start"].isoformat(),
                 "where": ev["where"],
                 "url": ev["url"],
             })
