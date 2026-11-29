@@ -1,36 +1,52 @@
-"""Legge alcune pagine Luma e stampa, in JSON, gli eventi a Barcellona
-che interessano: tutti quelli della Claude Community, e quelli sull'AI
-dalla pagina cittadina di Barcellona.
+"""Legge alcune pagine pubbliche (Luma e Meetup) e stampa, in JSON, gli eventi
+AI/tech a Barcellona nei prossimi HORIZON_DAYS giorni.
 
-Esce con errore se una pagina cambia struttura: così GitHub manda
-la mail di "workflow fallito" invece di tacere per sempre.
+Per ogni fonte stampa su stderr quanti eventi ha visto e quanti ne ha tenuti.
+Esce con errore se una pagina cambia struttura: così GitHub manda la mail di
+"workflow fallito" invece di tacere per sempre.
 """
 import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+HORIZON_DAYS = 60
+MADRID = ZoneInfo("Europe/Madrid")
 BARCELONA = re.compile(r"barcel", re.I)  # Barcelona, Barcellona, Barceloneta...
 
-# Parole che rendono un evento della città "da AI". \b evita falsi positivi
-# tipo "ai" dentro altre parole; AI e IA solo in maiuscolo.
-AI = re.compile(
+# Parole che rendono un evento "AI/tech". \b evita parole dentro altre parole;
+# AI e IA solo in maiuscolo. Niente "meetup" o "work" da soli: troppi afterwork.
+TOPIC = re.compile(
     r"\bAI\b|\bIA\b|\bA\.I\.|"
     r"(?i:\bclaude\b|anthropic|\bllms?\b|\bgpt|openai|chatgpt|gemini|"
-    r"\bagent(s|ic|es|ic)?\b|agentes|\bagents?\b|genai|gen ai|"
-    r"machine learning|deep learning|\bml\b|"
+    r"\bagent(s|ic)?\b|\bagentes\b|genai|gen ai|"
+    r"machine learning|deep learning|\bml\b|\bdata\b|"
     r"artificial intelligence|inteligencia artificial|intel·lig[eè]ncia artificial|"
-    r"hackathon|build day|vibe ?coding|prompt|\brag\b|\bmcp\b|"
-    r"data science|neural|copilot|cursor ai)"
+    r"hackathon|hack ?&|build day|vibe ?coding|prompt|\brag\b|\bmcp\b|"
+    r"\btech|startup|\bdevs?\b|developer|founder|\bbuilders?\b|engineer|"
+    r"javascript|\bjs\b|python|\bcoding\b|programming|software|\bsaas\b|"
+    r"product manag|\bux\b|cyber|robotic|blockchain|web3)"
 )
 
-# Ogni fonte: pagina Luma + come decidere se un evento interessa.
+# kind: "luma" (pagina Luma: calendario o città) o "meetup" (gruppo Meetup).
+# filter: "all" (fonte già tutta tech a Barcellona), "city" (calendario
+# mondiale: solo Barcellona), "topic" (fonte mista: solo AI/tech).
+# may_be_empty: calendario che può non avere eventi in programma.
 SOURCES = [
-    {"label": "Claude Community", "url": "https://luma.com/claudecommunity", "filter": "city"},
-    {"label": "Luma Barcellona", "url": "https://luma.com/barcelona", "filter": "ai"},
+    {"label": "Claude Community", "kind": "luma", "url": "https://luma.com/claudecommunity", "filter": "city"},
+    {"label": "Luma Barcellona", "kind": "luma", "url": "https://luma.com/barcelona", "filter": "topic"},
+    {"label": "Barcelona Techies", "kind": "luma", "url": "https://luma.com/bcntechies", "filter": "all", "may_be_empty": True},
+    {"label": "Tech Spirit", "kind": "luma", "url": "https://luma.com/techspirit26", "filter": "all", "may_be_empty": True},
+    {"label": "AI Summit Barcelona", "kind": "luma", "url": "https://luma.com/aisummitbarcelona", "filter": "all", "may_be_empty": True},
+    {"label": "AI Engineers Barcelona", "kind": "meetup", "url": "https://www.meetup.com/ai-engineers-barcelona/events/", "filter": "all"},
+    {"label": "BUZOKU", "kind": "meetup", "url": "https://www.meetup.com/buzoku/events/", "filter": "all"},
+    {"label": "BarcelonaJS", "kind": "meetup", "url": "https://www.meetup.com/barcelonajs/events/", "filter": "all"},
+    {"label": "Techies Barcelona", "kind": "meetup", "url": "https://www.meetup.com/techies-barcelona/events/", "filter": "all"},
+    {"label": "Barcelona Digital Nomads", "kind": "meetup", "url": "https://www.meetup.com/barcelona-digital-nomads-community/events/", "filter": "topic"},
 ]
 
 
@@ -40,65 +56,119 @@ def fetch(url):
         return r.read().decode("utf-8")
 
 
-def entries(html, url):
-    """Tutte le voci {event, calendar...} presenti nei dati della pagina."""
+def next_data(html, url):
     m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.S)
     if not m:
-        sys.exit(f"ERRORE: dati __NEXT_DATA__ non trovati su {url}, la pagina Luma è cambiata")
+        sys.exit(f"ERRORE: dati __NEXT_DATA__ non trovati su {url}, la pagina è cambiata")
+    return json.loads(m.group(1))
+
+
+def series_key(title):
+    """Titolo ridotto all'osso: stessa serie settimanale -> stessa chiave."""
+    t = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"\b(vol|ed|edition|session|#)\b", " ", t)
+    t = re.sub(r"[^a-z]+", " ", t)
+    return " ".join(t.split())
+
+
+def luma_events(src):
+    data = next_data(fetch(src["url"]), src["url"])
+    if not (data.get("props", {}).get("pageProps", {}).get("initialData")):
+        sys.exit(f"ERRORE: struttura Luma inattesa su {src['url']}")
     out, seen = [], set()
 
     def walk(o):
         if isinstance(o, dict):
             ev = o.get("event")
-            if isinstance(ev, dict) and "start_at" in ev and "url" in ev:
-                if ev.get("api_id") not in seen:
-                    seen.add(ev.get("api_id"))
-                    out.append(o)
+            if isinstance(ev, dict) and "start_at" in ev and "url" in ev and ev.get("api_id") not in seen:
+                seen.add(ev.get("api_id"))
+                geo = ev.get("geo_address_info") or {}
+                cal = ((o.get("calendar") or {}).get("name") or "").replace("Personal", "")
+                out.append({
+                    "name": ev["name"],
+                    "start": datetime.fromisoformat(ev["start_at"].replace("Z", "+00:00")),
+                    "where": geo.get("full_address") or geo.get("address") or geo.get("city_state") or "",
+                    "geo": json.dumps(geo, ensure_ascii=False),
+                    "organizer": cal,
+                    "url": "https://luma.com/" + ev["url"],
+                })
             for v in o.values():
                 walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
 
-    walk(json.loads(m.group(1)))
-    if not out:
-        sys.exit(f"ERRORE: zero eventi su {url}, probabile cambio della pagina")
+    walk(data)
     return out
 
 
-def wanted(src, entry, override):
-    ev = entry["event"]
-    geo = json.dumps(ev.get("geo_address_info") or {}, ensure_ascii=False)
+def meetup_events(src):
+    data = next_data(fetch(src["url"]), src["url"])
+    try:
+        st = data["props"]["pageProps"]["__APOLLO_STATE__"]
+    except KeyError:
+        sys.exit(f"ERRORE: struttura Meetup inattesa su {src['url']}")
+    groups = [v for k, v in st.items() if k.startswith("Group:")]
+    if not groups:
+        # Meetup risponde 200 anche per gruppi inesistenti: così ce ne accorgiamo.
+        sys.exit(f"ERRORE: gruppo Meetup non trovato su {src['url']} (nome sbagliato o gruppo chiuso?)")
+    group_name = groups[0].get("name") or src["label"]
+    out = []
+    for k, ev in st.items():
+        if not k.startswith("Event:") or ev.get("status") not in (None, "ACTIVE", "UPCOMING"):
+            continue
+        venue = st.get(((ev.get("venue") or {}).get("__ref")) or "", {})
+        where = ", ".join(x for x in (venue.get("name"), venue.get("address"), venue.get("city")) if x)
+        out.append({
+            "name": ev["title"],
+            "start": datetime.fromisoformat(ev["dateTime"]),
+            "where": where or ("Online" if ev.get("isOnline") else ""),
+            "geo": json.dumps(venue, ensure_ascii=False),
+            "organizer": group_name,
+            "url": ev["eventUrl"],
+        })
+    return out
+
+
+def wanted(src, ev, override):
     if override:
-        return override.search(ev["name"] + " " + geo)
+        return override.search(ev["name"] + " " + ev["geo"])
+    if src["filter"] == "all":
+        return True
     if src["filter"] == "city":
-        return BARCELONA.search(ev["name"] + " " + geo)
-    cal = (entry.get("calendar") or {}).get("name", "")
-    return AI.search(ev["name"] + " " + cal)
+        return BARCELONA.search(ev["name"] + " " + ev["geo"])
+    return TOPIC.search(ev["name"] + " " + ev["organizer"])
 
 
 def main():
     override = os.environ.get("CHECK_MATCH")  # solo per i test a mano
     override = re.compile(override, re.I) if override else None
-    found, urls = [], set()
+    now = datetime.now(timezone.utc)
+    until = now + timedelta(days=HORIZON_DAYS)
+    found, keys = [], set()
     for src in SOURCES:
-        for entry in entries(fetch(src["url"]), src["url"]):
-            ev = entry["event"]
-            url = "https://luma.com/" + ev["url"]
-            if url in urls or not wanted(src, entry, override):
+        evs = luma_events(src) if src["kind"] == "luma" else meetup_events(src)
+        upcoming = sorted((e for e in evs if now <= e["start"] <= until), key=lambda e: e["start"])
+        if src["kind"] == "luma" and not evs and not src.get("may_be_empty"):
+            sys.exit(f"ERRORE: zero eventi su {src['url']}, probabile cambio della pagina")
+        kept = 0
+        for ev in upcoming:
+            key = series_key(ev["name"])
+            # Solo la prossima data di ogni serie, anche se la stessa serie è su due fonti.
+            if key in keys or not wanted(src, ev, override):
                 continue
-            urls.add(url)
-            geo = ev.get("geo_address_info") or {}
+            keys.add(key)
+            kept += 1
             found.append({
                 "source": src["label"],
-                # Luma chiama "Personal" gli eventi senza calendario: non dice niente.
-                "organizer": ((entry.get("calendar") or {}).get("name") or "").replace("Personal", "") or "vedi pagina evento",
+                "series": key,
+                "organizer": ev["organizer"] or "vedi pagina evento",
                 "name": ev["name"],
-                "when": datetime.fromisoformat(ev["start_at"].replace("Z", "+00:00"))
-                .astimezone(ZoneInfo("Europe/Madrid")).strftime("%d/%m/%Y %H:%M"),
-                "where": geo.get("full_address") or geo.get("address") or geo.get("city_state") or "",
-                "url": url,
+                "when": ev["start"].astimezone(MADRID).strftime("%d/%m/%Y %H:%M"),
+                "where": ev["where"],
+                "url": ev["url"],
             })
+        print(f"{src['label']}: {len(evs)} eventi letti, {len(upcoming)} nei prossimi {HORIZON_DAYS} giorni, {kept} tenuti", file=sys.stderr)
     print(json.dumps(found, ensure_ascii=False))
 
 

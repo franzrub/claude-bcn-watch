@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       match:
-        description: "Solo per test: cerca un'altra città invece di Barcellona"
+        description: "Solo per test: cerca questa parola invece dei filtri normali"
         required: false
 
 permissions:
@@ -28,17 +28,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FOUND: ${{ steps.check.outputs.found }}
         run: |
+          # Tutte le issue già aperte o chiuse: una serie (es. un meetup settimanale) si segnala una volta sola.
+          gh issue list --state all --limit 1000 --json body --jq '.[].body' > seen.txt
           echo "$FOUND" | python3 -c 'import json,sys; [print(json.dumps(e)) for e in json.load(sys.stdin)]' |
           while read -r ev; do
             url=$(echo "$ev" | jq -r .url)
-            if gh issue list --state all --search "\"$url\" in:body" --json number --jq 'length' | grep -qv '^0$'; then
-              echo "Già segnalato: $url"; continue
+            series=$(echo "$ev" | jq -r .series)
+            if grep -qF "$url" seen.txt || grep -qF "<!-- serie: $series -->" seen.txt; then
+              echo "Già segnalato: $series"; continue
             fi
             name=$(echo "$ev" | jq -r .name)
             when=$(echo "$ev" | jq -r .when)
             where=$(echo "$ev" | jq -r .where)
             source=$(echo "$ev" | jq -r .source)
             org=$(echo "$ev" | jq -r .organizer)
-            body=$(printf 'Nuovo evento a Barcellona (trovato su: %s).\n\n- **Quando:** %s (ora di Barcellona)\n- **Dove:** %s\n- **Organizza:** %s\n- **Iscriviti:** %s\n\nChiudi questa issue quando hai deciso.' "$source" "$when" "$where" "$org" "$url")
+            body=$(printf 'Nuovo evento a Barcellona (trovato su: %s).\n\n- **Quando:** %s (ora di Barcellona)\n- **Dove:** %s\n- **Organizza:** %s\n- **Iscriviti:** %s\n\nSe è un appuntamento ricorrente, le date successive non verranno segnalate di nuovo.\nChiudi questa issue quando hai deciso.\n\n<!-- serie: %s -->' "$source" "$when" "$where" "$org" "$url" "$series")
+            echo "<!-- serie: $series -->" >> seen.txt
             gh issue create --title "[$source] $name — $when" --body "$body" --assignee "${{ github.repository_owner }}"
           done
