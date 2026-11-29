@@ -32,7 +32,7 @@ TOPIC = re.compile(
     r"product manag|\bux\b|cyber|robotic|blockchain|web3)"
 )
 
-# Eventi riservati a cui FR non può partecipare.
+# Eventi riservati a cui FR non può partecipare. Gli eventi online sono esclusi a parte.
 EXCLUDE = re.compile(r"(?i:women|woman|ladies|\bfemale|mujeres|donne|dones|\bgirls?\b|\bwit\b|she ?codes)")
 
 # kind: "luma" (pagina Luma: calendario o città), "ics" (feed calendario) o "meetup" (gruppo Meetup).
@@ -94,6 +94,7 @@ def luma_events(src):
                     "where": geo.get("full_address") or geo.get("address") or geo.get("city_state") or "",
                     "geo": json.dumps(geo, ensure_ascii=False),
                     "organizer": cal,
+                    "online": ev.get("location_type") not in (None, "offline"),
                     "url": "https://luma.com/" + ev["url"],
                 })
             for v in o.values():
@@ -133,6 +134,7 @@ def ics_events(src):
             "where": addr.group(1).strip() if addr else "",
             "geo": desc + " " + f.get("LOCATION", ""),
             "organizer": "Claude Community",
+            "online": bool(re.search(r"(?i)\bonline\b|\bvirtual\b|zoom|google meet", f["SUMMARY"] + " " + (addr.group(1) if addr else ""))),
             "url": url.group(0) if url else f.get("LOCATION", ""),
         })
     return out
@@ -161,6 +163,7 @@ def meetup_events(src):
             "where": where or ("Online" if ev.get("isOnline") else ""),
             "geo": json.dumps(venue, ensure_ascii=False),
             "organizer": group_name,
+            "online": bool(ev.get("isOnline")) or ev.get("eventType") == "ONLINE",
             "url": ev["eventUrl"],
         })
     return out
@@ -191,7 +194,7 @@ def main():
         for ev in upcoming:
             key = series_key(ev["name"])
             # Solo la prossima data di ogni serie, anche se la stessa serie è su due fonti.
-            if key in keys or not wanted(src, ev, override) or (not override and EXCLUDE.search(ev["name"])):
+            if key in keys or not wanted(src, ev, override) or (not override and (EXCLUDE.search(ev["name"]) or ev["online"])):
                 continue
             keys.add(key)
             kept += 1
