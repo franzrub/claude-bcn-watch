@@ -32,12 +32,13 @@ TOPIC = re.compile(
     r"product manag|\bux\b|cyber|robotic|blockchain|web3)"
 )
 
-# kind: "luma" (pagina Luma: calendario o città) o "meetup" (gruppo Meetup).
+# kind: "luma" (pagina Luma: calendario o città), "ics" (feed calendario) o "meetup" (gruppo Meetup).
 # filter: "all" (fonte già tutta tech a Barcellona), "city" (calendario
 # mondiale: solo Barcellona), "topic" (fonte mista: solo AI/tech).
 # may_be_empty: calendario che può non avere eventi in programma.
 SOURCES = [
-    {"label": "Claude Community", "kind": "luma", "url": "https://luma.com/claudecommunity", "filter": "city"},
+    # Feed "iscriviti al calendario" di Luma: tutti gli eventi, non solo i ~11 della pagina.
+    {"label": "Claude Community", "kind": "ics", "url": "https://api2.luma.com/ics/get?entity=calendar&id=cal-TOpA5LAFfuDeFpu", "filter": "city"},
     {"label": "Luma Barcellona", "kind": "luma", "url": "https://luma.com/barcelona", "filter": "topic"},
     {"label": "Barcelona Techies", "kind": "luma", "url": "https://luma.com/bcntechies", "filter": "all", "may_be_empty": True},
     {"label": "Tech Spirit", "kind": "luma", "url": "https://luma.com/techspirit26", "filter": "all", "may_be_empty": True},
@@ -102,6 +103,38 @@ def luma_events(src):
     return out
 
 
+def ics_events(src):
+    text = fetch(src["url"])
+    if "BEGIN:VCALENDAR" not in text:
+        sys.exit(f"ERRORE: il feed {src['url']} non è più un calendario")
+    text = re.sub(r"\r?\n[ \t]", "", text)  # righe spezzate dello standard ICS
+    unesc = lambda s: s.replace("\\n", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+    out = []
+    for block in text.split("BEGIN:VEVENT")[1:]:
+        f = {}
+        for line in block.splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                f.setdefault(k.split(";")[0], unesc(v))
+        if "DTSTART" not in f or "SUMMARY" not in f:
+            continue
+        d = f["DTSTART"]
+        start = (datetime.strptime(d, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc) if "T" in d
+                 else datetime.strptime(d[:8], "%Y%m%d").replace(tzinfo=MADRID))
+        desc = f.get("DESCRIPTION", "")
+        url = re.search(r"https://luma\.com/[\w-]+", desc)
+        addr = re.search(r"Address:\n(.+)", desc)
+        out.append({
+            "name": f["SUMMARY"],
+            "start": start,
+            "where": addr.group(1).strip() if addr else "",
+            "geo": desc + " " + f.get("LOCATION", ""),
+            "organizer": "Claude Community",
+            "url": url.group(0) if url else f.get("LOCATION", ""),
+        })
+    return out
+
+
 def meetup_events(src):
     data = next_data(fetch(src["url"]), src["url"])
     try:
@@ -147,9 +180,9 @@ def main():
     until = now + timedelta(days=HORIZON_DAYS)
     found, keys = [], set()
     for src in SOURCES:
-        evs = luma_events(src) if src["kind"] == "luma" else meetup_events(src)
+        evs = {"luma": luma_events, "ics": ics_events, "meetup": meetup_events}[src["kind"]](src)
         upcoming = sorted((e for e in evs if now <= e["start"] <= until), key=lambda e: e["start"])
-        if src["kind"] == "luma" and not evs and not src.get("may_be_empty"):
+        if src["kind"] != "meetup" and not evs and not src.get("may_be_empty"):
             sys.exit(f"ERRORE: zero eventi su {src['url']}, probabile cambio della pagina")
         kept = 0
         for ev in upcoming:
