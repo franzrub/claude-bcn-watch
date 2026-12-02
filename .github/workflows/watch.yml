@@ -17,12 +17,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Cerca eventi a Barcellona
         id: check
         env:
           CHECK_MATCH: ${{ inputs.match }}
-        run: echo "found=$(python3 check.py)" >> "$GITHUB_OUTPUT"
+        run: |
+          found=$(python3 check.py) || exit 1
+          echo "found=$found" >> "$GITHUB_OUTPUT"
       - name: Una sola issue (una mail) con tutti gli eventi nuovi
         env:
           GH_TOKEN: ${{ github.token }}

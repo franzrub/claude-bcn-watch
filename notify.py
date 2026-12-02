@@ -7,7 +7,10 @@ import json
 import sys
 
 seen = open("seen.txt", encoding="utf-8").read()
-events = json.load(sys.stdin)
+raw = sys.stdin.read()
+if not raw.strip():
+    sys.exit("ERRORE: check.py non ha prodotto output (input vuoto)")
+events = json.loads(raw)
 new = [e for e in events if e["url"] not in seen and f"<!-- serie: {e['series']} -->" not in seen]
 if not new:
     print("Niente di nuovo")

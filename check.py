@@ -8,8 +8,12 @@ Esce con errore se una pagina cambia struttura: così GitHub manda la mail di
 import json
 import os
 import re
+import http.client
+import socket
 import sys
+import time
 import unicodedata
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -54,10 +58,26 @@ SOURCES = [
 ]
 
 
+RETRY_DELAYS = (2, 5)  # 3 tentativi in tutto: pausa di 2s, poi di 5s
+NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError, http.client.HTTPException, OSError)
+
+
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8")
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            if not (e.code == 429 or e.code >= 500) or attempt == len(RETRY_DELAYS):
+                raise
+            err = e
+        except NETWORK_ERRORS as e:
+            if attempt == len(RETRY_DELAYS):
+                raise
+            err = e
+        print(f"AVVISO: {url}: {err!r}, riprovo tra {RETRY_DELAYS[attempt]}s", file=sys.stderr)
+        time.sleep(RETRY_DELAYS[attempt])
 
 
 def next_data(html, url):
@@ -185,8 +205,16 @@ def main():
     now = datetime.now(timezone.utc)
     until = now + timedelta(days=HORIZON_DAYS)
     found, keys = [], set()
+    failed = 0
     for src in SOURCES:
-        evs = {"luma": luma_events, "ics": ics_events, "meetup": meetup_events}[src["kind"]](src)
+        try:
+            evs = {"luma": luma_events, "ics": ics_events, "meetup": meetup_events}[src["kind"]](src)
+        except NETWORK_ERRORS as e:
+            # Fonte irraggiungibile (dopo i tentativi): la saltiamo. Le issue gia' aperte
+            # restano la memoria di cosa e' stato notificato, quindi nulla viene rimandato.
+            failed += 1
+            print(f"AVVISO: fonte {src['label']} saltata: {e!r}", file=sys.stderr)
+            continue
         upcoming = sorted((e for e in evs if now <= e["start"] <= until), key=lambda e: e["start"])
         if src["kind"] != "meetup" and not evs and not src.get("may_be_empty"):
             sys.exit(f"ERRORE: zero eventi su {src['url']}, probabile cambio della pagina")
@@ -209,6 +237,8 @@ def main():
                 "url": ev["url"],
             })
         print(f"{src['label']}: {len(evs)} eventi letti, {len(upcoming)} nei prossimi {HORIZON_DAYS} giorni, {kept} tenuti", file=sys.stderr)
+    if failed == len(SOURCES):
+        sys.exit("ERRORE: nessuna fonte raggiungibile")
     print(json.dumps(found, ensure_ascii=False))
 
 
