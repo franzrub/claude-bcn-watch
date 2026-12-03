@@ -51,7 +51,7 @@ def main():
             prev = {e["url"]: e.get("first_seen") for e in old.get("events", [])}
         except (ValueError, KeyError, TypeError):
             have_prev = False
-    default_seen = today if have_prev else today - timedelta(days=7)
+    default_seen = today if have_prev else today - timedelta(days=8)
 
     events = []
     for e in sorted(found, key=lambda e: e["sort"]):

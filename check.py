@@ -182,7 +182,9 @@ def meetup_events(src):
         if not k.startswith("Event:") or ev.get("status") not in (None, "ACTIVE", "UPCOMING"):
             continue
         venue = st.get(((ev.get("venue") or {}).get("__ref")) or "", {})
-        where = ", ".join(x for x in (venue.get("name"), venue.get("address"), venue.get("city")) if x)
+        addr = (venue.get("address") or "").replace(", Spain", "")
+        city = venue.get("city") or ""
+        where = ", ".join(x for x in (venue.get("name"), addr, "" if city and city in addr else city) if x)
         out.append({
             "name": ev["title"],
             "start": datetime.fromisoformat(ev["dateTime"]),
