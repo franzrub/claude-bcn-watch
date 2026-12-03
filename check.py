@@ -1,4 +1,4 @@
-"""Legge alcune pagine pubbliche (Luma e Meetup) e stampa, in JSON, gli eventi
+"""Legge alcune pagine pubbliche (Luma, Meetup ed Eventbrite) e stampa, in JSON, gli eventi
 AI/tech a Barcellona nei prossimi HORIZON_DAYS giorni.
 
 Per ogni fonte stampa su stderr quanti eventi ha visto e quanti ne ha tenuti.
@@ -31,7 +31,7 @@ TOPIC = re.compile(
     r"machine learning|deep learning|\bml\b|\bdata\b|"
     r"artificial intelligence|inteligencia artificial|intel·lig[eè]ncia artificial|"
     r"hackathon|hack ?&|build day|vibe ?coding|prompt|\brag\b|\bmcp\b|"
-    r"\btech|startup|\bdevs?\b|developer|founder|\bbuilders?\b|engineer|"
+    r"\btech(?!no)|startup|\bdevs?\b|developer|founder|\bbuilders?\b|engineer|"
     r"javascript|\bjs\b|python|\bcoding\b|programming|software|\bsaas\b|"
     r"product manag|\bux\b|cyber|robotic|blockchain|web3)"
 )
@@ -39,7 +39,9 @@ TOPIC = re.compile(
 # Eventi riservati a cui FR non può partecipare. Gli eventi online sono esclusi a parte.
 EXCLUDE = re.compile(r"(?i:women|woman|ladies|\bfemale|mujeres|donne|dones|\bgirls?\b|\bwit\b|she ?codes)")
 
-# kind: "luma" (pagina Luma: calendario o città), "ics" (feed calendario) o "meetup" (gruppo Meetup).
+# kind: "luma" (pagina Luma: calendario o città), "ics" (feed calendario), "meetup" (gruppo Meetup)
+# o "eventbrite" (ricerca /d/ di Eventbrite; "tag" opzionale: tieni solo gli eventi con quel tag,
+# "pages": quante pagine di risultati leggere, max 3).
 # filter: "all" (fonte già tutta tech a Barcellona), "city" (calendario
 # mondiale: solo Barcellona), "topic" (fonte mista: solo AI/tech).
 # may_be_empty: calendario che può non avere eventi in programma.
@@ -55,6 +57,10 @@ SOURCES = [
     {"label": "BarcelonaJS", "kind": "meetup", "url": "https://www.meetup.com/barcelonajs/events/", "filter": "all"},
     {"label": "Techies Barcelona", "kind": "meetup", "url": "https://www.meetup.com/techies-barcelona/events/", "filter": "all"},
     {"label": "Barcelona Digital Nomads", "kind": "meetup", "url": "https://www.meetup.com/barcelona-digital-nomads-community/events/", "filter": "topic"},
+    # Eventbrite: le ricerche /d/ sono per parola chiave e rumorose (~1000 risultati), quindi filter "topic".
+    # Le pagine /d/.../science-and-tech--events/ rimandano a una vetrina /b/ di soli 8 eventi: non usabili.
+    {"label": "Eventbrite AI", "kind": "eventbrite", "url": "https://www.eventbrite.com/d/spain--barcelona/ai/", "filter": "topic", "pages": 3},
+    {"label": "Eventbrite Scienza e tech", "kind": "eventbrite", "url": "https://www.eventbrite.com/d/spain--barcelona/technology/", "filter": "topic", "pages": 3, "tag": "EventbriteCategory/102", "may_be_empty": True},
 ]
 
 
@@ -189,6 +195,45 @@ def meetup_events(src):
     return out
 
 
+def eventbrite_events(src):
+    """Ricerca /d/ di Eventbrite: i risultati stanno in window.__SERVER_DATA__ (search_data.events)."""
+    out, seen = [], set()
+    pages = min(src.get("pages", 1), 3)
+    page = 1
+    while page <= pages:
+        url = src["url"] + (f"?page={page}" if page > 1 else "")
+        html = fetch(url)
+        m = re.search(r"window\.__SERVER_DATA__ = (\{.*?\});\s*\n", html, re.S)
+        try:
+            ev_data = json.loads(m.group(1))["search_data"]["events"]
+            results, pag = ev_data["results"], ev_data["pagination"]
+        except (AttributeError, KeyError, TypeError, ValueError):
+            sys.exit(f"ERRORE: struttura Eventbrite inattesa su {url}, la pagina è cambiata")
+        for ev in results:
+            if ev.get("id") in seen or ev.get("is_cancelled") or (src.get("tag") and not any(t.get("tag") == src["tag"] for t in ev.get("tags") or [])):
+                continue
+            seen.add(ev.get("id"))
+            venue = ev.get("primary_venue") or {}
+            addr = venue.get("address") or {}
+            where = ", ".join(x for x in (venue.get("name"), addr.get("localized_address_display")) if x)
+            tz = ZoneInfo(ev.get("timezone") or "Europe/Madrid")
+            start = datetime.fromisoformat(f"{ev['start_date']}T{ev.get('start_time') or '00:00'}").replace(tzinfo=tz)
+            out.append({
+                "name": ev["name"],
+                "start": start,
+                "where": where,
+                "geo": json.dumps(venue, ensure_ascii=False),
+                "organizer": "",  # i risultati di ricerca non lo espongono
+                "online": bool(ev.get("is_online_event")),
+                "url": ev["url"],
+            })
+        if page >= pag.get("page_count", 1):
+            break
+        page += 1
+        time.sleep(1)  # gentili con il sito
+    return out
+
+
 def wanted(src, ev, override):
     if override:
         return override.search(ev["name"] + " " + ev["geo"])
@@ -208,7 +253,7 @@ def main():
     failed = 0
     for src in SOURCES:
         try:
-            evs = {"luma": luma_events, "ics": ics_events, "meetup": meetup_events}[src["kind"]](src)
+            evs = {"luma": luma_events, "ics": ics_events, "meetup": meetup_events, "eventbrite": eventbrite_events}[src["kind"]](src)
         except NETWORK_ERRORS as e:
             # Fonte irraggiungibile (dopo i tentativi): la saltiamo. Le issue gia' aperte
             # restano la memoria di cosa e' stato notificato, quindi nulla viene rimandato.
