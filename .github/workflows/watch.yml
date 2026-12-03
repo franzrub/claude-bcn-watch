@@ -36,3 +36,37 @@ jobs:
           if [ -f digest_title.txt ]; then
             gh issue create --title "$(cat digest_title.txt)" --body-file digest_body.txt --assignee "${{ github.repository_owner }}"
           fi
+      # --- Dashboard pubblica (GitHub Pages dal repo franzrub/bcn-events) ---
+      # Parte solo se i passi sopra sono andati a buon fine e se il secret PAGES_TOKEN esiste.
+      - name: Dashboard, controllo configurazione
+        id: dash
+        env:
+          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+        run: |
+          if [ -n "$PAGES_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Dashboard saltata: il secret PAGES_TOKEN non è impostato"
+          fi
+      - name: Dashboard, tutti gli eventi in programma
+        if: steps.dash.outputs.enabled == 'true'
+        run: python3 check.py --all > all_events.json
+      - name: Dashboard, scarica il repo pubblico
+        if: steps.dash.outputs.enabled == 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: franzrub/bcn-events
+          token: ${{ secrets.PAGES_TOKEN }}
+          path: site
+      - name: Dashboard, genera e pubblica
+        if: steps.dash.outputs.enabled == 'true'
+        run: |
+          python3 build_dashboard.py all_events.json site
+          cd site
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Dashboard invariata"
+          else
+            git -c user.name="bcn-watch" -c user.email="bcn-watch@users.noreply.github.com" commit -m "Aggiorna eventi $(date -u +%F)"
+            git push
+          fi

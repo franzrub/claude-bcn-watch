@@ -245,6 +245,9 @@ def wanted(src, ev, override):
 
 
 def main():
+    # --all: per la dashboard. Tutte le date future degli eventi che passano i filtri
+    # (non solo la prossima di ogni serie); stesso evento su due fonti = una riga sola.
+    all_dates = "--all" in sys.argv[1:]
     override = os.environ.get("CHECK_MATCH")  # solo per i test a mano
     override = re.compile(override, re.I) if override else None
     now = datetime.now(timezone.utc)
@@ -267,9 +270,11 @@ def main():
         for ev in upcoming:
             key = series_key(ev["name"])
             # Solo la prossima data di ogni serie, anche se la stessa serie è su due fonti.
-            if key in keys or not wanted(src, ev, override) or (not override and (EXCLUDE.search(ev["name"]) or ev["online"])):
+            # In modalita' --all la chiave e' serie + giorno.
+            dedupe = f"{key}|{ev['start'].astimezone(MADRID).date()}" if all_dates else key
+            if dedupe in keys or not wanted(src, ev, override) or (not override and (EXCLUDE.search(ev["name"]) or ev["online"])):
                 continue
-            keys.add(key)
+            keys.add(dedupe)
             kept += 1
             found.append({
                 "source": src["label"],
