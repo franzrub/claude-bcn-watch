@@ -248,6 +248,7 @@ button.cd:hover{background:var(--tint)}
 .cd.today{border-color:var(--ink)}
 .cd i{position:absolute;bottom:5px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--ink)}
 .cd i.fav{background:var(--accent);width:7px;height:7px;margin-left:-3.5px;bottom:4px}
+.caltog{display:none}
 .calkey{color:var(--muted);font-size:.74rem;margin:8px 0 0}
 /* filtri */
 .bar{display:grid;gap:12px;margin-bottom:12px}
@@ -292,7 +293,12 @@ footer{margin-top:56px;padding-top:14px;border-top:1px solid var(--ink);color:va
  .wrap{padding:28px 16px 48px}
  h1{font-size:38px;line-height:1}
  .sub{margin-bottom:26px}
- .cal{max-width:none}
+ .cal{max-width:none;margin-bottom:28px}
+ .caltog{display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none;font:700 1.1rem/1.2 var(--serif);padding:10px 0;border-top:1px solid var(--ink);border-bottom:1px solid var(--line);margin-bottom:20px}
+ .caltog::-webkit-details-marker{display:none}
+ .caltog::after{content:"+";font:400 1.5rem/1 var(--sans,system-ui);color:var(--accent)}
+ .calwrap[open] .caltog::after{content:"\2212"}
+ .calwrap[open] .caltog{margin-bottom:14px}
  .month{font-size:1.7rem;margin-top:40px}
  .day{grid-template-columns:52px 1fr;gap:0 14px}
  .dnum{font-size:34px}
@@ -308,11 +314,14 @@ footer{margin-top:56px;padding-top:14px;border-top:1px solid var(--ink);color:va
 <h1>Eventi AI<br><em>a Barcellona</em></h1>
 <p class="sub" id="sub"></p>
 </header>
+<details class="calwrap" id="calwrap" open>
+<summary class="caltog">Calendario del mese</summary>
 <section class="cal" aria-label="Calendario">
 <div class="calh"><span class="calt" id="calt"></span><span class="calnav" id="calnav"></span></div>
 <div class="grid" id="grid"></div>
 <p class="calkey">Un punto = giorno con eventi. Punto rosso = c&rsquo;&egrave; un evento che ti interessa.</p>
 </section>
+</details>
 <section class="bar" aria-label="Filtri">
 <input type="search" class="search" id="q" placeholder="Cerca per titolo, organizzatore o luogo" aria-label="Cerca eventi">
 <div class="row" id="srcs" role="group" aria-label="Fonte"><span class="lbl" aria-hidden="true">Fonte</span></div>
@@ -467,6 +476,10 @@ function render(){
     ul=el('ul','evs');sec.appendChild(ul);box.appendChild(sec)}
    ul.appendChild(row(e))})}
  if(focusKey){var f=document.querySelectorAll('[data-fk]');for(var i=0;i<f.length;i++){if(f[i].dataset.fk===focusKey&&!f[i].disabled){f[i].focus({preventScroll:true});break}}focusKey=null}}
+(function(){var d=$('calwrap'),mq=window.matchMedia('(max-width:560px)');
+ function sync(){if(mq.matches)d.removeAttribute('open');else d.setAttribute('open','')}
+ sync();if(mq.addEventListener)mq.addEventListener('change',sync);else if(mq.addListener)mq.addListener(sync);
+ d.addEventListener('toggle',function(){if(!mq.matches&&!d.open)d.open=true});})();
 render();
 })();
 </script>
