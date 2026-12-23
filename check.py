@@ -87,7 +87,7 @@ def fetch(url):
 
 
 def next_data(html, url):
-    m = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', html, re.S)
+    m = re.search(r'<script\b[^>]*\bid="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
     if not m:
         sys.exit(f"ERRORE: dati __NEXT_DATA__ non trovati su {url}, la pagina è cambiata")
     return json.loads(m.group(1))
